@@ -1,0 +1,10 @@
+{
+ "time": "2026-01-01T07:00:00+09:00",
+ "kind": "CAROUSEL",
+ "ai": true,
+ "caption": "시험 글입니다",
+ "items": [
+  {"type": "IMAGE", "url": "https://drive.google.com/uc?export=download&id=여기에_공개_그림_파일ID"},
+  {"type": "IMAGE", "url": "https://drive.google.com/uc?export=download&id=여기에_공개_그림_파일ID"}
+ ]
+}

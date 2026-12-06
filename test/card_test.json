@@ -1,0 +1,12 @@
+{
+ "time": "2026-12-08T06:30:00+09:00",
+ "kind": "CAROUSEL",
+ "ai": true,
+ "caption": "시험 글입니다 (게시하지 않음)",
+ "items": [
+  {"type": "IMAGE", "url": "https://drive.google.com/uc?export=download&id=1Xryxsxw2a9zb-yRQvxSNXSEoGHmAHsW5"},
+  {"type": "IMAGE", "url": "https://drive.google.com/uc?export=download&id=19Ief4GAo5ylycyM0JeTY6Hbf4guvDzZ0"},
+  {"type": "IMAGE", "url": "https://drive.google.com/uc?export=download&id=1QfTKqJymUB0CY0QnEvxQVXjP93qGSYU2"},
+  {"type": "IMAGE", "url": "https://drive.google.com/uc?export=download&id=11DZHotTf0oeMYvcRbjc9818UgtBDbiab"}
+ ]
+}

@@ -1,0 +1,69 @@
+name: 인스타 캐러셀 예약 게시
+
+on:
+  schedule:
+    # 한국 시간 기준. 깃허브 예약 실행은 통째로 빠질 때가 많아(11-16 하루 6번 중 4번 안 돎)
+    # 칸마다 정각 40분 전부터 1시간 뒤까지 10분 간격으로 여러 번 걸어 둠(먼저 올린 뒤의 실행은 할 게 없음)
+    # healthpick_note 칸: 06:30 / 09:30 / 12:30 / 15:30 / 18:30 / 21:30 (한국 시간)
+    # 칸마다 37분 전(xx:53)부터 53분 뒤(xx+1:23)까지 10분 간격. cron 은 세계 표준시(UTC = 한국 - 9시간)
+    - cron: "53 2,5,8,11,20,23 * * *"
+    - cron: "3-53/10 0,3,6,9,12,21 * * *"
+    - cron: "3-23/10 1,4,7,10,13,22 * * *"
+  # test/run.txt 를 바꿔 올리면 그 파일을 시험 모드로 돌림(게시 안 함)
+  push:
+    paths: ["test/run.txt", "queue/**"]
+  workflow_dispatch:
+    inputs:
+      post:
+        description: "시험할 파일 (예: test/test.json)"
+        required: false
+        default: ""
+      dry_run:
+        description: "시험 모드(게시 안 함)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+# 같은 글을 두 번 올리지 않게 한 번에 하나씩만 실행
+concurrency:
+  group: post
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # 여러 번 걸어 둔 실행이 앞 실행의 게시 기록을 못 보고 같은 글을 또 올리지 않게, 시작할 때 최신 기록을 받음
+      - name: 최신 기록 받기
+        run: git pull --ff-only origin main || true
+      - name: 올리기
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && git diff --name-only HEAD~1 HEAD | grep -q "test/run.txt"; then
+            python carousel.py "$(head -1 test/run.txt)" --dry-run
+          elif [ -n "${{ github.event.inputs.post }}" ]; then
+            if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+              python carousel.py "${{ github.event.inputs.post }}" --dry-run
+            else
+              python carousel.py "${{ github.event.inputs.post }}"
+            fi
+          else
+            python carousel.py --due
+          fi
+      - name: 기록 저장
+        run: |
+          git config user.name "bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A queue done || true
+          git diff --cached --quiet || (git commit -m "게시 기록" && (git push || (git pull --rebase origin main && git push)))

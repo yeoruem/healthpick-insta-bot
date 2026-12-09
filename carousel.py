@@ -106,8 +106,8 @@ def build(post):
         print(f"  조각 {i} 준비 끝", flush=True)
         children.append(c)
     params = dict(media_type="CAROUSEL", children=",".join(children), caption=post.get("caption", ""))
-    if post.get("ai", True):
-        params["is_ai_generated"] = "true"  # 'AI 정보' 표시 (캐러셀 묶음에만)
+    if post.get("ai", False):
+        params["is_ai_generated"] = "true"  # 'AI 정보' 표시 (캐러셀 묶음에만, "ai": true 일 때만)
     parent = call("POST", f"{IG}/media", **params)["id"]
     wait_ready(parent, "캐러셀 묶음")
     print(f"  캐러셀 묶음 준비 끝 (AI 표시: {params.get('is_ai_generated', 'false')})", flush=True)

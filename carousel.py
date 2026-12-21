@@ -2,11 +2,17 @@
 # 사용:
 #   python carousel.py queue/파일.json --dry-run   → 묶음(컨테이너)만 만들고 확인, 게시 안 함
 #   python carousel.py --due                        → queue 안에서 지금 올릴 시간이 된 것만 게시
+#   python carousel.py --accounts                   → 토큰으로 올릴 수 있는 페이지·인스타 계정 목록만 보여 줌
 # 토큰은 환경변수 IG_TOKEN, 계정 번호는 IG_USER_ID (깃허브 비밀 저장 칸에 넣음)
+# 다른 인스타 계정(예: 일본어 healthpick_note.jp)에 올릴 글은 JSON에 "account": "healthpick_note.jp"
+#   → 같은 토큰의 페이스북 페이지 목록에서 그 아이디의 인스타 계정 번호를 찾아 씀(토큰에 그 페이지가 들어 있어야 함)
 import os, sys, json, time, glob, datetime, argparse, urllib.parse, urllib.request
 
 TOKEN = os.environ.get("IG_TOKEN", "").strip()
-IG = os.environ.get("IG_USER_ID", "").strip()
+IG_MAIN = os.environ.get("IG_USER_ID", "").strip()
+IG = IG_MAIN
+MAIN_NAMES = ("", "healthpick_note")
+_found = {}
 # 페이스북 로그인으로 받은 토큰(EAA로 시작)은 graph.facebook.com, 인스타 로그인 토큰(IG로 시작)은 graph.instagram.com
 API = "https://graph.facebook.com/v23.0" if TOKEN.startswith("EAA") else "https://graph.instagram.com/v23.0"
 KST = datetime.timezone(datetime.timedelta(hours=9))
@@ -35,6 +41,40 @@ def call(method, path, **params):
                 time.sleep(60 * (attempt + 1))
                 continue
             raise SystemExit(f"[오류] {method} {path} → {e.code} {body[:600]}")
+
+
+def list_accounts():
+    """토큰의 페이스북 페이지마다 연결된 인스타 계정(아이디·번호)."""
+    out, after = [], None
+    for _ in range(20):
+        p = dict(fields="name,instagram_business_account{id,username}", limit="100")
+        if after:
+            p["after"] = after
+        r = call("GET", "me/accounts", **p)
+        for pg in r.get("data", []):
+            ig = pg.get("instagram_business_account") or {}
+            out.append((pg.get("name", ""), ig.get("username", ""), ig.get("id", "")))
+        after = (r.get("paging") or {}).get("cursors", {}).get("after")
+        if not (r.get("paging") or {}).get("next"):
+            break
+    return out
+
+
+def use_account(post):
+    """글의 "account"에 맞춰 올릴 인스타 계정 번호(IG)를 고른다. 없으면 기본 계정."""
+    global IG
+    name = (post.get("account") or "").strip().lstrip("@")
+    if name in MAIN_NAMES:
+        IG = IG_MAIN
+        return
+    if name not in _found:
+        for _, user, iid in list_accounts():
+            if user:
+                _found[user] = iid
+    if not _found.get(name):
+        raise SystemExit(f"[오류] 토큰에 @{name} 계정(연결된 페이스북 페이지)이 없음 → 토큰을 받을 때 그 페이지도 골라 주세요")
+    IG = _found[name]
+    print(f"  올릴 계정: @{name}", flush=True)
 
 
 def wait_ready(cid, what):
@@ -123,6 +163,7 @@ def publish(parent):
 def run_one(path, dry):
     post = json.load(open(path, encoding="utf-8"))
     print(f"[{os.path.basename(path)}] {post.get('time', '')} / {post.get('kind', 'CAROUSEL')}", flush=True)
+    use_account(post)
     parent = build(post)
     if dry:
         print("  시험 모드라 게시하지 않음. 여기까지 되면 실제 게시도 됨.")
@@ -137,23 +178,38 @@ def run_one(path, dry):
 
 def run_due():
     now = datetime.datetime.now(KST)
+    failed = []
     for path in sorted(glob.glob("queue/*.json")):
         post = json.load(open(path, encoding="utf-8"))
         t = datetime.datetime.fromisoformat(post["time"])
         # 깃허브 실행이 늦게 시작할 수 있어 60분 일찍부터 준비(준비 뒤 정각까지 기다림), 시간이 지난 것은 3시간까지 바로 올림
         if t - datetime.timedelta(minutes=60) <= now <= t + datetime.timedelta(hours=3):
             print(f"[대상] {path} 예정 {t:%m-%d %H:%M}", flush=True)
-            post_parent = build(post)
+            # 한 계정 글이 실패해도 같은 시간의 다른 계정 글은 올림(실패한 글은 queue에 남아 다음 실행에 다시)
+            try:
+                use_account(post)
+                post_parent = build(post)
+            except SystemExit as e:
+                print(e, flush=True)
+                failed.append(path)
+                continue
             wait = (t - datetime.datetime.now(KST)).total_seconds()
             if wait > 0:
                 print(f"  예정 시간까지 {int(wait)}초 기다림", flush=True)
                 time.sleep(wait)
-            mid, link = publish(post_parent)
+            try:
+                mid, link = publish(post_parent)
+            except SystemExit as e:
+                print(e, flush=True)
+                failed.append(path)
+                continue
             print(f"  게시 완료: {link}")
             post["published"] = {"id": mid, "link": link, "at": datetime.datetime.now(KST).isoformat()}
             os.makedirs("done", exist_ok=True)
             json.dump(post, open(os.path.join("done", os.path.basename(path)), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
             os.remove(path)
+    if failed:
+        raise SystemExit(f"[오류] 못 올린 글 {len(failed)}개: {', '.join(failed)}")
 
 
 if __name__ == "__main__":
@@ -161,10 +217,16 @@ if __name__ == "__main__":
     ap.add_argument("post", nargs="?")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--due", action="store_true")
+    ap.add_argument("--accounts", action="store_true")
     a = ap.parse_args()
     if not TOKEN or not IG:
         raise SystemExit("[오류] IG_TOKEN / IG_USER_ID 가 비어 있음 (깃허브 Settings > Secrets 에 넣기)")
-    if a.due:
+    if a.accounts:
+        rows = list_accounts()
+        print(f"토큰으로 볼 수 있는 페이스북 페이지 {len(rows)}개")
+        for page, user, iid in rows:
+            print(f"  페이지 '{page}' → 인스타 {('@' + user + ' (' + iid + ')') if user else '연결 안 됨'}")
+    elif a.due:
         run_due()
     else:
         run_one(a.post, a.dry_run)

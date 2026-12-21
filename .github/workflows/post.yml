@@ -49,6 +49,8 @@ jobs:
         env:
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          # 일본어 계정(@healthpick_note.jp) 전용 토큰(그 페이지의 페이지 토큰). 없으면 기본 토큰으로 찾아봄
+          IG_TOKEN_JP: ${{ secrets.IG_TOKEN_JP }}
         run: |
           if [ "${{ github.event_name }}" = "push" ] && git diff --name-only HEAD~1 HEAD | grep -q "test/run.txt"; then
             # test/run.txt 첫 줄이 ACCOUNTS 면 토큰으로 올릴 수 있는 계정 목록만 보여 줌

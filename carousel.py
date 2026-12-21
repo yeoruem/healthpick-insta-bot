@@ -5,17 +5,31 @@
 #   python carousel.py --accounts                   → 토큰으로 올릴 수 있는 페이지·인스타 계정 목록만 보여 줌
 # 토큰은 환경변수 IG_TOKEN, 계정 번호는 IG_USER_ID (깃허브 비밀 저장 칸에 넣음)
 # 다른 인스타 계정(예: 일본어 healthpick_note.jp)에 올릴 글은 JSON에 "account": "healthpick_note.jp"
-#   → 같은 토큰의 페이스북 페이지 목록에서 그 아이디의 인스타 계정 번호를 찾아 씀(토큰에 그 페이지가 들어 있어야 함)
+#   → 그 계정 전용 토큰(ACCOUNT_TOKENS, 예: 비밀 칸 IG_TOKEN_JP)이 있으면 그 토큰으로, 없으면 기본 토큰으로
+#     그 아이디의 인스타 계정 번호를 찾아 씀(페이지 토큰이면 그 페이지에 연결된 인스타, 사용자 토큰이면 페이지 목록에서)
 import os, sys, json, time, glob, datetime, argparse, urllib.parse, urllib.request
 
-TOKEN = os.environ.get("IG_TOKEN", "").strip()
+TOKEN_MAIN = os.environ.get("IG_TOKEN", "").strip()
+TOKEN = TOKEN_MAIN
 IG_MAIN = os.environ.get("IG_USER_ID", "").strip()
 IG = IG_MAIN
 MAIN_NAMES = ("", "healthpick_note")
+ACCOUNT_TOKENS = {"healthpick_note.jp": "IG_TOKEN_JP"}
 _found = {}
-# 페이스북 로그인으로 받은 토큰(EAA로 시작)은 graph.facebook.com, 인스타 로그인 토큰(IG로 시작)은 graph.instagram.com
-API = "https://graph.facebook.com/v23.0" if TOKEN.startswith("EAA") else "https://graph.instagram.com/v23.0"
+
+
+def api_for(tok):
+    # 페이스북 로그인으로 받은 토큰(EAA로 시작)은 graph.facebook.com, 인스타 로그인 토큰(IG로 시작)은 graph.instagram.com
+    return "https://graph.facebook.com/v23.0" if tok.startswith("EAA") else "https://graph.instagram.com/v23.0"
+
+
+API = api_for(TOKEN)
 KST = datetime.timezone(datetime.timedelta(hours=9))
+
+
+def set_token(tok):
+    global TOKEN, API
+    TOKEN, API = tok, api_for(tok)
 
 
 def call(method, path, **params):
@@ -88,21 +102,44 @@ def list_accounts():
     return out
 
 
+def me_info():
+    """토큰 주인(사용자 또는 페이지) 이름과, 페이지 토큰이면 그 페이지에 연결된 인스타."""
+    try:
+        return call("GET", "me", fields="id,name,instagram_business_account{id,username}")
+    except SystemExit:
+        try:
+            return call("GET", "me", fields="id,name")
+        except SystemExit as e:
+            return {"error": str(e)}
+
+
 def use_account(post):
-    """글의 "account"에 맞춰 올릴 인스타 계정 번호(IG)를 고른다. 없으면 기본 계정."""
+    """글의 "account"에 맞춰 토큰과 올릴 인스타 계정 번호(IG)를 고른다. 없으면 기본 계정."""
     global IG
     name = (post.get("account") or "").strip().lstrip("@")
     if name in MAIN_NAMES:
+        set_token(TOKEN_MAIN)
         IG = IG_MAIN
         return
-    if name not in _found:
-        for _, user, iid in list_accounts():
-            if user:
-                _found[user] = iid
-    if not _found.get(name):
-        raise SystemExit(f"[오류] 토큰에 @{name} 계정(연결된 페이스북 페이지)이 없음 → 토큰을 받을 때 그 페이지도 골라 주세요")
-    IG = _found[name]
-    print(f"  올릴 계정: @{name}", flush=True)
+    env = ACCOUNT_TOKENS.get(name, "")
+    tok = os.environ.get(env, "").strip() if env else ""
+    set_token(tok or TOKEN_MAIN)
+    key = (name, TOKEN)
+    if key not in _found:
+        ig = (me_info().get("instagram_business_account") or {})
+        if ig.get("username") == name:
+            _found[key] = ig["id"]
+        else:
+            for _, user, iid in list_accounts():
+                if user == name:
+                    _found[key] = iid
+                    break
+    if not _found.get(key):
+        set_token(TOKEN_MAIN)
+        hint = f"깃허브 비밀 칸 {env}에 그 계정 페이지의 토큰을 넣어 주세요" if env and not tok else "토큰을 받을 때 그 계정의 페이스북 페이지를 골라 주세요"
+        raise SystemExit(f"[오류] 토큰으로 @{name} 계정을 못 찾음 → {hint}")
+    IG = _found[key]
+    print(f"  올릴 계정: @{name}{' (전용 토큰)' if tok else ''}", flush=True)
 
 
 def wait_ready(cid, what):
@@ -250,10 +287,22 @@ if __name__ == "__main__":
     if not TOKEN or not IG:
         raise SystemExit("[오류] IG_TOKEN / IG_USER_ID 가 비어 있음 (깃허브 Settings > Secrets 에 넣기)")
     if a.accounts:
-        rows = list_accounts()
-        print(f"토큰으로 볼 수 있는 페이스북 페이지 {len(rows)}개")
-        for page, user, iid in rows:
-            print(f"  페이지 '{page}' → 인스타 {('@' + user + ' (' + iid + ')') if user else '연결 안 됨'}")
+        toks = [("IG_TOKEN(기본)", TOKEN_MAIN)] + [(f"{e}(@{n})", os.environ.get(e, "").strip()) for n, e in ACCOUNT_TOKENS.items()]
+        for label, tok in toks:
+            if not tok:
+                print(f"[{label}] 비어 있음")
+                continue
+            set_token(tok)
+            me = me_info()
+            ig = me.get("instagram_business_account") or {}
+            kind = "페이지 토큰" if ig or "instagram_business_account" in me else "사용자 토큰(또는 확인 못 함)"
+            print(f"[{label}] 토큰 주인: {me.get('name', me.get('error', '?'))} / {kind}"
+                  + (f" → 연결된 인스타 @{ig.get('username')} ({ig.get('id')})" if ig else ""))
+            rows = list_accounts()
+            print(f"  이 토큰으로 볼 수 있는 페이스북 페이지 {len(rows)}개")
+            for page, user, iid in rows:
+                print(f"  페이지 '{page}' → 인스타 {('@' + user + ' (' + iid + ')') if user else '연결 안 됨'}")
+        set_token(TOKEN_MAIN)
     elif a.due:
         run_due()
     else:

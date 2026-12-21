@@ -57,6 +57,34 @@ def list_accounts():
         after = (r.get("paging") or {}).get("cursors", {}).get("after")
         if not (r.get("paging") or {}).get("next"):
             break
+    # 비즈니스 관리자로 준 페이지는 위 목록에 안 나옴 → 토큰 정보(granular_scopes)에 적힌 인스타 계정 번호로 찾음
+    seen = {iid for _, _, iid in out if iid}
+    try:
+        info = call("GET", "debug_token", input_token=TOKEN).get("data", {})
+    except SystemExit as e:
+        print(f"  (토큰 정보 읽기 실패: {e})", flush=True)
+        info = {}
+    for sc in info.get("granular_scopes", []):
+        if not sc.get("scope", "").startswith("instagram_"):
+            continue
+        for iid in sc.get("target_ids", []):
+            if iid in seen:
+                continue
+            seen.add(iid)
+            try:
+                user = call("GET", iid, fields="username").get("username", "")
+                out.append(("(토큰에 직접 들어 있는 계정)", user, iid))
+                continue
+            except SystemExit:
+                pass
+            try:   # 번호가 인스타 계정이 아니라 페이지 번호인 경우
+                pg = call("GET", iid, fields="name,instagram_business_account{id,username}")
+                ig = pg.get("instagram_business_account") or {}
+                if ig.get("id") and ig["id"] not in seen:
+                    seen.add(ig["id"])
+                    out.append((pg.get("name", ""), ig.get("username", ""), ig["id"]))
+            except SystemExit:
+                pass
     return out
 
 

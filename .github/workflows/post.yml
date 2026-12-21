@@ -51,7 +51,12 @@ jobs:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
         run: |
           if [ "${{ github.event_name }}" = "push" ] && git diff --name-only HEAD~1 HEAD | grep -q "test/run.txt"; then
-            python carousel.py "$(head -1 test/run.txt)" --dry-run
+            # test/run.txt 첫 줄이 ACCOUNTS 면 토큰으로 올릴 수 있는 계정 목록만 보여 줌
+            if [ "$(head -1 test/run.txt | tr -d '\r')" = "ACCOUNTS" ]; then
+              python carousel.py --accounts
+            else
+              python carousel.py "$(head -1 test/run.txt | tr -d '\r')" --dry-run
+            fi
           elif [ -n "${{ github.event.inputs.post }}" ]; then
             if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
               python carousel.py "${{ github.event.inputs.post }}" --dry-run
@@ -61,7 +66,9 @@ jobs:
           else
             python carousel.py --due
           fi
+      # 한 글이 실패해도 먼저 올린 글의 기록은 꼭 저장(안 하면 다음 실행에서 또 올림)
       - name: 기록 저장
+        if: always()
         run: |
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"

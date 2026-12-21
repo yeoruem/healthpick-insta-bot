@@ -59,18 +59,29 @@ def call(method, path, **params):
 
 def list_accounts():
     """토큰의 페이스북 페이지마다 연결된 인스타 계정(아이디·번호)."""
-    out, after = [], None
-    for _ in range(20):
-        p = dict(fields="name,instagram_business_account{id,username}", limit="100")
-        if after:
-            p["after"] = after
-        r = call("GET", "me/accounts", **p)
-        for pg in r.get("data", []):
-            ig = pg.get("instagram_business_account") or {}
-            out.append((pg.get("name", ""), ig.get("username", ""), ig.get("id", "")))
-        after = (r.get("paging") or {}).get("cursors", {}).get("after")
-        if not (r.get("paging") or {}).get("next"):
-            break
+    out = []
+    # me/accounts = 내가 관리하는 페이지, me/assigned_pages = 비즈니스 관리자 '시스템 사용자'에게 맡긴 페이지
+    for edge in ("me/accounts", "me/assigned_pages"):
+        after = None
+        for _ in range(20):
+            p = dict(fields="name,instagram_business_account{id,username}", limit="100")
+            if after:
+                p["after"] = after
+            try:
+                r = call("GET", edge, **p)
+            except SystemExit as e:
+                if edge != "me/accounts":
+                    print(f"  ({edge} 읽기 실패: {str(e)[:200]})", flush=True)
+                    break
+                raise
+            for pg in r.get("data", []):
+                ig = pg.get("instagram_business_account") or {}
+                row = (pg.get("name", ""), ig.get("username", ""), ig.get("id", ""))
+                if row not in out:
+                    out.append(row)
+            after = (r.get("paging") or {}).get("cursors", {}).get("after")
+            if not (r.get("paging") or {}).get("next"):
+                break
     # 비즈니스 관리자로 준 페이지는 위 목록에 안 나옴 → 토큰 정보(granular_scopes)에 적힌 인스타 계정 번호로 찾음
     seen = {iid for _, _, iid in out if iid}
     try:

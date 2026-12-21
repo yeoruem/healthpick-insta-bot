@@ -124,6 +124,25 @@ def me_info():
             return {"error": str(e)}
 
 
+def discover(name):
+    """기본 인스타 계정으로 다른 프로페셔널 계정의 번호 찾기(business_discovery). 개인 계정이면 못 찾음."""
+    try:
+        r = call("GET", IG_MAIN, fields=f"business_discovery.username({name}){{id,username}}")
+        return (r.get("business_discovery") or {}).get("id", "")
+    except SystemExit as e:
+        print(f"  (@{name} 찾기 실패: {str(e)[:200]})", flush=True)
+        return ""
+
+
+def can_use(iid):
+    """지금 토큰으로 그 인스타 계정을 직접 다룰 수 있는지(게시하려면 필요)."""
+    try:
+        return call("GET", iid, fields="id,username").get("username", "")
+    except SystemExit as e:
+        print(f"  (계정 {iid} 접근 안 됨: {str(e)[:200]})", flush=True)
+        return ""
+
+
 def use_account(post):
     """글의 "account"에 맞춰 토큰과 올릴 인스타 계정 번호(IG)를 고른다. 없으면 기본 계정."""
     global IG
@@ -145,6 +164,13 @@ def use_account(post):
                 if user == name:
                     _found[key] = iid
                     break
+        if not _found.get(key):   # 시스템 사용자 토큰: 계정 번호를 찾고, 이 토큰으로 다룰 수 있는지 확인
+            tok = TOKEN
+            set_token(TOKEN_MAIN)
+            iid = discover(name)
+            set_token(tok)
+            if iid and can_use(iid) == name:
+                _found[key] = iid
     if not _found.get(key):
         set_token(TOKEN_MAIN)
         hint = f"깃허브 비밀 칸 {env}에 그 계정 페이지의 토큰을 넣어 주세요" if env and not tok else "토큰을 받을 때 그 계정의 페이스북 페이지를 골라 주세요"
@@ -314,6 +340,16 @@ if __name__ == "__main__":
             for page, user, iid in rows:
                 print(f"  페이지 '{page}' → 인스타 {('@' + user + ' (' + iid + ')') if user else '연결 안 됨'}")
         set_token(TOKEN_MAIN)
+        for n, e in ACCOUNT_TOKENS.items():
+            iid = discover(n)
+            print(f"[@{n}] 프로페셔널 계정 찾기: {('찾음 (' + iid + ')') if iid else '못 찾음(개인 계정이거나 아이디가 다름)'}")
+            if iid:
+                tok = os.environ.get(e, "").strip()
+                for label, t in [("IG_TOKEN(기본)", TOKEN_MAIN)] + ([(e, tok)] if tok else []):
+                    set_token(t)
+                    ok = can_use(iid) == n
+                    print(f"  {label}로 이 계정 다루기: {'가능 → 게시 가능' if ok else '안 됨'}")
+                set_token(TOKEN_MAIN)
     elif a.due:
         run_due()
     else:

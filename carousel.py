@@ -15,6 +15,8 @@ IG_MAIN = os.environ.get("IG_USER_ID", "").strip()
 IG = IG_MAIN
 MAIN_NAMES = ("", "healthpick_note")
 ACCOUNT_TOKENS = {"healthpick_note.jp": "IG_TOKEN_JP"}
+# 계정 번호를 이미 아는 계정(비밀 아님). 토큰으로 바로 열리면 아래 찾기 과정을 건너뜀
+ACCOUNT_IDS = {"healthpick_note.jp": "17841477107119550"}
 _found = {}
 
 
@@ -155,6 +157,9 @@ def use_account(post):
     tok = os.environ.get(env, "").strip() if env else ""
     set_token(tok or TOKEN_MAIN)
     key = (name, TOKEN)
+    known = ACCOUNT_IDS.get(name, "")
+    if key not in _found and known and can_use(known) == name:
+        _found[key] = known
     if key not in _found:
         ig = (me_info().get("instagram_business_account") or {})
         if ig.get("username") == name:
@@ -339,8 +344,17 @@ if __name__ == "__main__":
             print(f"  이 토큰으로 볼 수 있는 페이스북 페이지 {len(rows)}개")
             for page, user, iid in rows:
                 print(f"  페이지 '{page}' → 인스타 {('@' + user + ' (' + iid + ')') if user else '연결 안 됨'}")
+        # 토큰마다 두 계정을 직접 열어 봄(게시 안 함)
+        for label, tok in toks:
+            if not tok:
+                continue
+            set_token(tok)
+            for n, iid in [("healthpick_note", IG_MAIN)] + list(ACCOUNT_IDS.items()):
+                print(f"[직접 확인] {label} → @{n}: {'열림' if can_use(iid) == n else '안 열림'}", flush=True)
         set_token(TOKEN_MAIN)
         for n, e in ACCOUNT_TOKENS.items():
+            if n in ACCOUNT_IDS:
+                continue
             iid = discover(n)
             print(f"[@{n}] 프로페셔널 계정 찾기: {('찾음 (' + iid + ')') if iid else '못 찾음(개인 계정이거나 아이디가 다름)'}")
             if iid:
